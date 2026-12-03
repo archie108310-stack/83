@@ -1,0 +1,1527 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Arduino 跑馬燈控制台（藍芽 + USB）</title>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 Google Fonts (Noto Sans TC & JetBrains Mono) -->
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+    <!-- 引入 Lucide Icons -->
+    <script src="https://unpkg.com/lucide@0.263.1/dist/umd/lucide.min.js"></script>
+    <style>
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            background-color: #0f172a;
+            color: #f8fafc;
+        }
+        .font-mono {
+            font-family: 'JetBrains Mono', monospace;
+        }
+        /* LED 點陣螢幕外框發光質感 */
+        .led-bezel {
+            background: linear-gradient(145deg, #1e293b, #090d16);
+            box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.8), 0 10px 30px rgba(0, 0, 0, 0.5);
+            border: 2px solid #334155;
+        }
+        /* 自訂滑桿樣式 */
+        input[type="range"] {
+            -webkit-appearance: none;
+            background: #334155;
+            height: 6px;
+            border-radius: 999px;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: #38bdf8;
+            cursor: pointer;
+            box-shadow: 0 0 10px rgba(56, 189, 248, 0.6);
+            transition: transform 0.1s;
+        }
+        input[type="range"]::-webkit-slider-thumb:hover {
+            transform: scale(1.15);
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col justify-between selection:bg-sky-500 selection:text-white">
+
+    <!-- 頂部導覽列 -->
+    <header class="bg-slate-900/80 backdrop-blur-md border-b border-slate-800 sticky top-0 z-30">
+        <div class="max-w-5xl mx-auto px-4 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-sky-500/10 border border-sky-500/30 flex items-center justify-center text-sky-400">
+                    <i data-lucide="cpu" class="w-6 h-6"></i>
+                </div>
+                <div>
+                    <h1 class="text-lg sm:text-xl font-bold tracking-tight text-white">Arduino 跑馬燈控制台（藍芽 + USB 有線）</h1>
+                    <p class="text-xs text-slate-400">Web Bluetooth 無線 / Web Serial USB 有線 即時傳輸</p>
+                </div>
+            </div>
+
+            <!-- 藍芽連線狀態與按鈕 -->
+            <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+                <div id="statusBadge" class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-800 border border-slate-700 text-xs font-medium text-slate-300 whitespace-nowrap">
+                    <span id="statusDot" class="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse"></span>
+                    <span id="statusText">尚未連線</span>
+                </div>
+                <button id="simBtn" onclick="toggleSimulatedBluetooth()" title="在無實體藍芽或預覽環境下測試傳輸" class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-medium text-xs sm:text-sm transition">
+                    <i data-lucide="cpu" class="w-4 h-4 text-amber-400"></i>
+                    <span id="simBtnText">模擬連線</span>
+                </button>
+                <div class="flex items-center gap-1">
+                    <select id="baudSelect" title="鮑率 (須與 Arduino 內 Serial.begin() 相同)" class="bg-slate-800 border border-slate-700 text-slate-300 text-xs rounded-xl px-2 py-2.5 outline-none focus:border-sky-500">
+                        <option value="9600">9600</option>
+                        <option value="19200">19200</option>
+                        <option value="57600">57600</option>
+                        <option value="115200" selected>115200</option>
+                    </select>
+                    <button id="usbBtn" onclick="toggleSerial()" title="用 USB 線直接連接 Arduino (Web Serial)" class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-medium text-xs sm:text-sm transition">
+                        <i data-lucide="usb" class="w-4 h-4 text-emerald-400"></i>
+                        <span id="usbBtnText">USB 接線</span>
+                    </button>
+                </div>
+                <button id="connectBtn" onclick="toggleBluetooth()" class="flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 active:scale-95 text-slate-950 font-bold text-sm transition shadow-lg shadow-sky-500/20">
+                    <i data-lucide="bluetooth" class="w-4 h-4"></i>
+                    <span id="connectBtnText">連接藍芽</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- 主要內容區 -->
+    <main class="max-w-5xl w-full mx-auto px-4 py-6 sm:py-8 space-y-6 flex-grow">
+
+        <!-- 預覽環境權限提示橫幅 (當偵測到 iframe 限制藍芽時顯示) -->
+        <div id="iframeWarningBanner" class="hidden bg-amber-500/10 border border-amber-500/40 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div class="flex items-start gap-3">
+                <i data-lucide="shield-alert" class="w-6 h-6 text-amber-400 shrink-0 mt-0.5"></i>
+                <div class="space-y-1">
+                    <h3 class="text-sm font-bold text-amber-300">目前處於網頁預覽視窗 (iframe)，瀏覽器已封鎖實體藍芽 / USB 權限</h3>
+                    <p class="text-xs text-amber-200/80 leading-relaxed">
+                        由於安全政策 (`Permissions-Policy`)，內嵌預覽視窗無法直接呼叫 <code>navigator.bluetooth</code> 與 <code>navigator.serial</code>。請點擊右側按鈕<strong>下載 HTML 檔案</strong>並用 Chrome / Edge 直接開啟，即可正常連接 Arduino（藍芽或 USB 接線）；或點擊上方「模擬連線」測試封包傳送。
+                    </p>
+                </div>
+            </div>
+            <button onclick="downloadStandaloneHtml()" class="shrink-0 flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition shadow-lg shadow-amber-500/20">
+                <i data-lucide="download" class="w-4 h-4"></i>
+                下載單一網頁檔 (.html)
+            </button>
+        </div>
+
+        <!-- 訊息通知列 (取代 alert) -->
+        <div id="toastBox" class="hidden fixed bottom-5 right-5 z-50 max-w-sm bg-slate-800 border border-slate-600 text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 transition-all duration-300">
+            <i id="toastIcon" data-lucide="info" class="w-5 h-5 text-sky-400 shrink-0"></i>
+            <p id="toastMessage" class="text-sm leading-snug"></p>
+        </div>
+
+        <!-- 模擬 LED 點陣跑馬燈預覽區 -->
+        <section class="space-y-2">
+            <div class="flex items-center justify-between px-1">
+                <span class="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                    <i data-lucide="monitor-play" class="w-4 h-4 text-sky-400"></i>
+                    即時 LED 點陣模擬預覽 (16 x 16)
+                </span>
+                <span id="packetPreview" class="text-xs font-mono text-slate-400 bg-slate-800/80 px-2.5 py-1 rounded-md border border-slate-700/80">
+                    封包: S:50|D:L|B:8|C:FF3B30
+                </span>
+            </div>
+            
+            <div class="led-bezel rounded-2xl p-3 sm:p-5 relative overflow-hidden">
+                <!-- Canvas 容器 -->
+                <div id="canvasContainer" class="w-full max-w-sm mx-auto aspect-square rounded-xl overflow-hidden bg-[#07090e] flex items-center justify-center relative">
+                    <canvas id="ledCanvas" class="w-full h-full block"></canvas>
+                </div>
+            </div>
+        </section>
+
+        <!-- 控制面板與 Arduino 程式碼頁籤 -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            
+            <!-- 左側：跑馬燈參數控制 (佔 7 欄) -->
+            <section class="lg:col-span-7 bg-slate-900/90 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5 shadow-xl">
+                <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                    <h2 class="text-base font-bold flex items-center gap-2 text-white">
+                        <i data-lucide="sliders" class="w-5 h-5 text-sky-400"></i>
+                        跑馬燈內容與效果設定
+                    </h2>
+                    <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                        <input type="checkbox" id="autoSendCheck" checked class="rounded bg-slate-800 border-slate-600 text-sky-500 focus:ring-sky-500">
+                        修改時自動傳送
+                    </label>
+                </div>
+
+                <!-- 文字輸入 -->
+                <div class="space-y-2">
+                    <label for="marqueeText" class="block text-sm font-medium text-slate-300">顯示文字 (支援中文、英文與符號)</label>
+                    <div class="flex gap-2">
+                        <input type="text" id="marqueeText" value="HELLO ARDUINO!" maxlength="40"
+                            placeholder="輸入要顯示的跑馬燈文字..."
+                            class="w-full bg-slate-950 border border-slate-700 focus:border-sky-500 focus:ring-1 focus:ring-sky-500 rounded-xl px-4 py-2.5 text-white font-mono text-base outline-none transition">
+                        <button onclick="sendDataToArduino(true)" class="shrink-0 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 font-bold text-sm flex items-center gap-1.5 transition shadow-lg shadow-emerald-500/20">
+                            <i data-lucide="send" class="w-4 h-4"></i>
+                            傳送
+                        </button>
+                    </div>
+                    <p id="bitmapInfo" class="text-xs text-slate-500">點陣寬度：-- / 160 欄</p>
+                    <!-- 快捷預設語句 -->
+                    <div class="flex flex-wrap gap-1.5 pt-1">
+                        <button onclick="setQuickText('歡迎光臨')" class="text-xs px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition">歡迎光臨</button>
+                        <button onclick="setQuickText('營業中 OPEN')" class="text-xs px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition">營業中 OPEN</button>
+                        <button onclick="setQuickText('WELCOME!')" class="text-xs px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition">WELCOME!</button>
+                        <button onclick="setQuickText('OPEN 24H')" class="text-xs px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition">OPEN 24H</button>
+                        <button onclick="setQuickText('MAKER LAB 2026')" class="text-xs px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition">MAKER LAB 2026</button>
+                        <button onclick="setQuickText('CAUTION!')" class="text-xs px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition">CAUTION!</button>
+                    </div>
+                </div>
+
+                <!-- 速度與亮度滑桿 -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                    <div class="bg-slate-950/60 p-3.5 rounded-xl border border-slate-800/80 space-y-2">
+                        <div class="flex justify-between text-xs">
+                            <span class="text-slate-400 font-medium">捲動速度</span>
+                            <span id="speedValue" class="font-mono text-sky-400 font-bold">50</span>
+                        </div>
+                        <input type="range" id="speedRange" min="10" max="100" value="50" class="w-full">
+                        <div class="flex justify-between text-[10px] text-slate-500">
+                            <span>慢速</span>
+                            <span>極速</span>
+                        </div>
+                    </div>
+
+                    <div class="bg-slate-950/60 p-3.5 rounded-xl border border-slate-800/80 space-y-2">
+                        <div class="flex justify-between text-xs">
+                            <span class="text-slate-400 font-medium">LED 亮度 (0~15)</span>
+                            <span id="brightnessValue" class="font-mono text-sky-400 font-bold">8</span>
+                        </div>
+                        <input type="range" id="brightnessRange" min="0" max="15" value="8" class="w-full">
+                        <div class="flex justify-between text-[10px] text-slate-500">
+                            <span>微亮</span>
+                            <span>最亮</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 字體大小與筆劃粗細 -->
+                <div class="space-y-3">
+                    <div class="space-y-2">
+                        <label class="block text-xs font-medium text-slate-400">字體大小 (板子高 16 顆燈，中文建議 16)</label>
+                        <div class="grid grid-cols-3 gap-2">
+                            <button id="size12" onclick="setTextSize(12)" class="size-btn py-2 px-2 rounded-xl border border-slate-700 bg-slate-800/60 text-slate-400 text-xs font-bold transition">小 12</button>
+                            <button id="size14" onclick="setTextSize(14)" class="size-btn py-2 px-2 rounded-xl border border-slate-700 bg-slate-800/60 text-slate-400 text-xs font-bold transition">中 14</button>
+                            <button id="size16" onclick="setTextSize(16)" class="size-btn py-2 px-2 rounded-xl border border-sky-500 bg-sky-500/20 text-sky-300 text-xs font-bold transition">大 16</button>
+                        </div>
+                    </div>
+                    <div class="space-y-2">
+                        <div class="flex justify-between text-xs">
+                            <label for="thresholdRange" class="font-medium text-slate-400">筆劃粗細 (複雜的字糊在一起就調細)</label>
+                            <span id="thresholdValue" class="font-mono text-sky-400">110</span>
+                        </div>
+                        <input type="range" id="thresholdRange" min="40" max="200" value="110" class="w-full accent-sky-500">
+                        <div class="flex justify-between text-[10px] text-slate-500"><span>較粗</span><span>較細</span></div>
+                    </div>
+                </div>
+
+                <!-- 捲動方向與 LED 燈珠顏色 (WS2812B 適用) -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div class="space-y-2">
+                        <label class="block text-xs font-medium text-slate-400">捲動方向與模式</label>
+                        <div class="grid grid-cols-3 gap-2">
+                            <button id="dirL" onclick="setDirection('L')" class="dir-btn py-2 px-2 rounded-xl border border-sky-500 bg-sky-500/20 text-sky-300 text-xs font-bold flex items-center justify-center gap-1 transition">
+                                <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i> 向左
+                            </button>
+                            <button id="dirR" onclick="setDirection('R')" class="dir-btn py-2 px-2 rounded-xl border border-slate-700 bg-slate-800/60 text-slate-400 text-xs font-bold flex items-center justify-center gap-1 transition">
+                                向右 <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
+                            </button>
+                            <button id="dirS" onclick="setDirection('S')" class="dir-btn py-2 px-2 rounded-xl border border-slate-700 bg-slate-800/60 text-slate-400 text-xs font-bold flex items-center justify-center gap-1 transition">
+                                <i data-lucide="pause" class="w-3.5 h-3.5"></i> 靜止
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="space-y-2">
+                        <label class="block text-xs font-medium text-slate-400">模擬 / WS2812B 燈色</label>
+                        <div class="flex items-center gap-2">
+                            <button onclick="setLedColor('#FF3B30')" class="w-8 h-8 rounded-full bg-[#FF3B30] ring-2 ring-offset-2 ring-offset-slate-900 ring-white transition" title="經典紅"></button>
+                            <button onclick="setLedColor('#34C759')" class="w-8 h-8 rounded-full bg-[#34C759] hover:scale-110 transition" title="翠綠"></button>
+                            <button onclick="setLedColor('#38BDF8')" class="w-8 h-8 rounded-full bg-[#38BDF8] hover:scale-110 transition" title="冰藍"></button>
+                            <button onclick="setLedColor('#FFCC00')" class="w-8 h-8 rounded-full bg-[#FFCC00] hover:scale-110 transition" title="琥珀黃"></button>
+                            <button onclick="setLedColor('#BF5AF2')" class="w-8 h-8 rounded-full bg-[#BF5AF2] hover:scale-110 transition" title="霓虹紫"></button>
+                            <input type="color" id="customColorPicker" value="#FF3B30" onchange="setLedColor(this.value)" class="w-8 h-8 rounded-lg bg-transparent border-0 cursor-pointer" title="自訂顏色">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 傳輸紀錄終端機 -->
+                <div class="space-y-1.5 pt-2">
+                    <div class="flex items-center justify-between text-xs text-slate-400">
+                        <span class="flex items-center gap-1.5"><i data-lucide="terminal" class="w-3.5 h-3.5"></i> 通訊紀錄 (TX / RX)</span>
+                        <button onclick="clearLog()" class="hover:text-slate-200 underline">清除</button>
+                    </div>
+                    <div id="serialLog" class="h-24 bg-slate-950 border border-slate-800 rounded-xl p-2.5 font-mono text-xs text-slate-400 overflow-y-auto space-y-1">
+                        <div class="text-slate-500">[系統] 準備就緒。可按「連接藍芽」(BLE 模組如 HM-10) 或「USB 接線」(Nano 直連電腦)。請使用電腦版 Chrome / Edge。</div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 右側：Arduino Nano 接線與程式碼 (佔 5 欄) -->
+            <section class="lg:col-span-5 bg-slate-900/90 border border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col justify-between space-y-4 shadow-xl">
+                <div class="space-y-3">
+                    <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                        <h2 class="text-base font-bold flex items-center gap-2 text-white">
+                            <i data-lucide="code-2" class="w-5 h-5 text-emerald-400"></i>
+                            Arduino Nano 端程式
+                        </h2>
+                        <button onclick="copyArduinoCode()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-sky-400 transition">
+                            <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                            複製程式碼
+                        </button>
+                    </div>
+
+                    <!-- 硬體接線提示 -->
+                    <div class="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 text-xs text-amber-200/90 space-y-1.5">
+                        <p class="font-bold text-amber-300 flex items-center gap-1.5">
+                            <i data-lucide="alert-triangle" class="w-4 h-4 shrink-0"></i>
+                            硬體選購與接線提醒：
+                        </p>
+                        <ul class="list-disc list-inside space-y-1 text-[11px] leading-relaxed">
+                            <li>網頁藍芽需使用 <strong>BLE 4.0+ 模組</strong>（HM-10、AT-09、Makeblock_LE 皆可；傳統 HC-05 / HC-06 不支援網頁藍芽）。</li>
+                            <li><strong>藍芽模組接線：</strong>模組 TX → Nano D2，模組 RX → Nano D3 (建議串接分壓電阻至 3.3V)。<strong>HM-10 / AT-09</strong> 鮑率預設 9600，<strong>Makeblock 藍芽模組</strong> 預設 115200，程式裡的 <code>BT_BAUD</code> 要跟模組一致。</li>
+                            <li><strong>16×16 WS2812B 點陣：</strong>DIN → Nano <strong>D6</strong>（建議串一顆 330Ω 電阻），5V → 外接 5V 電源，GND → 電源 GND 並與 Nano GND 共地。</li>
+                            <li><strong>中文顯示：</strong>文字由網頁轉成 16 列點陣再傳給 Arduino，Arduino 不需要字型檔。Nano 記憶體有限，最多約 160 欄 (約 10 個中文字，或 25 個英文字母)。</li>
+                            <li><strong>供電：</strong>256 顆燈全亮最高約 15A，請用 5V 3A 以上電源並聯 1000µF 電容；程式已限制亮度上限，只用 USB 供電時請把亮度調低。</li>
+                            <li><strong>USB 有線：</strong>用 USB 線把 Nano 接電腦即可，不需額外接線（請勿占用 D0 / D1）。上傳程式前請先在網頁按「中斷 USB」，否則序列埠會被佔用。</li>
+                            <li>網頁選的<strong>鮑率</strong>須與程式內 <code>Serial.begin()</code> 相同（預設 115200）。</li>
+                            <li>藍芽與 USB 可同時接線，但網頁一次只會使用其中一種連線。</li>
+                        </ul>
+                    </div>
+
+                    <!-- 程式碼區塊 -->
+                    <div class="relative">
+                        <pre id="arduinoCodeBlock" class="h-72 bg-slate-950 border border-slate-800 rounded-xl p-3.5 font-mono text-[11px] leading-relaxed text-emerald-300 overflow-auto select-all">// 16x16 WS2812B 中文跑馬燈 (Arduino Nano) - 支援 USB 有線 + 藍芽(HM-10)
+// 文字由網頁轉成 16 列點陣後傳來，Arduino 不需要字型檔，
+// 因此中文、英文、符號都能顯示。
+// 需安裝程式庫 (Arduino IDE → 工具 → 管理程式庫):
+//   Adafruit NeoPixel、Adafruit NeoMatrix、Adafruit GFX Library
+#include &lt;Adafruit_GFX.h&gt;
+#include &lt;Adafruit_NeoMatrix.h&gt;
+#include &lt;Adafruit_NeoPixel.h&gt;
+#include &lt;SoftwareSerial.h&gt;
+
+#define LED_PIN  6     // WS2812B DIN 接 D6
+#define MAT_W    16
+#define MAT_H    16
+#define BT_BAUD  115200 // 藍芽模組鮑率: Makeblock 預設 115200；HM-10 / AT-09 請改成 9600
+#define MAX_COLS 160   // 最多可存的點陣欄數 (約 10 個中文字)，需與網頁的 MAX_COLS 相同
+
+// 常見 16x16 軟板: 之字形(蛇形)排列、第 1 顆燈在左上角。
+// 若畫面左右相反/上下顛倒/文字亂掉，請調整下面的旗標:
+//   NEO_MATRIX_TOP/BOTTOM + NEO_MATRIX_LEFT/RIGHT (第 1 顆燈位置)
+//   NEO_MATRIX_ROWS/COLUMNS (沿橫列或直行走線)
+//   NEO_MATRIX_ZIGZAG/PROGRESSIVE (之字形或同向)
+Adafruit_NeoMatrix matrix = Adafruit_NeoMatrix(MAT_W, MAT_H, LED_PIN,
+  NEO_MATRIX_TOP + NEO_MATRIX_LEFT + NEO_MATRIX_ROWS + NEO_MATRIX_ZIGZAG,
+  NEO_GRB + NEO_KHZ800);
+
+SoftwareSerial BT(2, 3); // RX=2 (接藍芽TX), TX=3 (接藍芽RX)
+
+// 點陣資料: 每欄 2 bytes，第 1 byte = 第 0~7 列，第 2 byte = 第 8~15 列 (bit0 為最上面)
+uint8_t  bmp[MAX_COLS * 2];
+uint16_t bmpCols = 0;
+
+int scrollInterval = 93;   // 每捲動 1 格的間隔(ms)，越小越快
+char direction = 'L';      // L 向左 / R 向右 / S 靜止置中
+uint16_t textColor;
+int x = MAT_W;             // 點陣第 0 欄目前在螢幕上的 X 位置
+unsigned long lastStep = 0;
+unsigned long lastRx = 0;
+
+// 每個通訊埠一個接收狀態機 (邊收邊解析，不用大緩衝區)
+// 封包 1 (設定): S:速度|D:方向|B:亮度|C:RRGGBB\n
+// 封包 2 (點陣): M:十六進位資料*檢查碼\n   (檢查碼 = 全部資料 byte 的 XOR)
+struct Rx {
+  Stream *port;
+  uint8_t mode;      // 0 行首 / 1 設定行 / 2 等待冒號 / 3 點陣資料 / 4 忽略此行
+  char cmd[28];
+  uint8_t len;
+  uint16_t n;        // 已收到的點陣 byte 數
+  uint8_t chk, gotChk, chkDigits;
+  int8_t hi;         // 十六進位的高半位元組，-1 表示沒有
+  bool isBmp, inChk, bad;
+};
+Rx rx[2];
+
+// 函式宣告 (避免 Arduino IDE 自動產生宣告時找不到 Rx 型別)
+void resetRx(Rx &amp;r);
+void feed(Rx &amp;r, char c);
+void finishLine(Rx &amp;r);
+void applySettings(char *line);
+void layoutReset();
+void stepScroll();
+void drawFrame();
+
+void setup() {
+  Serial.begin(115200); // USB 鮑率，須與網頁選的鮑率相同 (預設 115200)
+  BT.begin(BT_BAUD);   // 須與藍芽模組的鮑率相同
+
+  rx[0].port = &amp;Serial; // USB 有線
+  rx[1].port = &amp;BT;     // 藍芽
+  resetRx(rx[0]);
+  resetRx(rx[1]);
+
+  matrix.begin();
+  matrix.setBrightness(30);               // 0~255，數字越大越耗電
+  textColor = matrix.Color(255, 59, 48);
+}
+
+void loop() {
+  for (uint8_t i = 0; i &lt; 2; i++) {
+    while (rx[i].port-&gt;available()) {
+      lastRx = millis();
+      feed(rx[i], rx[i].port-&gt;read());
+    }
+  }
+
+  unsigned long now = millis();
+
+  // 超過 0.5 秒沒收到後續資料，放棄沒收完的那一行
+  if (now - lastRx &gt; 500) {
+    for (uint8_t i = 0; i &lt; 2; i++) if (rx[i].mode) resetRx(rx[i]);
+  }
+
+  // 刷新 WS2812B (show) 會暫時關閉中斷，收資料時先不刷新以免掉字
+  bool receiving = rx[0].mode || rx[1].mode;
+  if (!receiving &amp;&amp; now - lastRx &gt;= 10 &amp;&amp; now - lastStep &gt;= (unsigned long)scrollInterval) {
+    lastStep = now;
+    stepScroll();
+    drawFrame();
+  }
+}
+
+void resetRx(Rx &amp;r) {
+  r.mode = 0; r.len = 0; r.n = 0;
+  r.chk = 0; r.gotChk = 0; r.chkDigits = 0;
+  r.hi = -1;
+  r.isBmp = false; r.inChk = false; r.bad = false;
+}
+
+int8_t hexVal(char c) {
+  if (c &gt;= '0' &amp;&amp; c &lt;= '9') return c - '0';
+  if (c &gt;= 'A' &amp;&amp; c &lt;= 'F') return c - 'A' + 10;
+  if (c &gt;= 'a' &amp;&amp; c &lt;= 'f') return c - 'a' + 10;
+  return -1;
+}
+
+void feed(Rx &amp;r, char c) {
+  if (c == '\r') return;
+  if (c == '\n') {
+    finishLine(r);
+    resetRx(r);
+    return;
+  }
+
+  switch (r.mode) {
+    case 0: // 行首
+      if (c == 'M') {
+        r.mode = 2;
+        r.isBmp = true;
+        bmpCols = 0;   // 開始接收新點陣，先清空，避免顯示到一半的資料
+      } else if (c == 'S' || c == 'D' || c == 'B' || c == 'C') {
+        r.mode = 1;
+        r.cmd[r.len++] = c;
+      } else {
+        // 行首字元不對 (通常是開頭掉字)，整行丟掉並回 ERR 讓網頁重送
+        r.bad = true;
+        r.mode = 4;
+      }
+      break;
+    case 1: // 設定行
+      if (r.len &lt; sizeof(r.cmd) - 1) r.cmd[r.len++] = c;
+      break;
+    case 2: // 'M' 後面必須是 ':'
+      if (c == ':') r.mode = 3;
+      else { r.bad = true; r.mode = 4; }
+      break;
+    case 3: { // 點陣資料
+      if (c == '*') { r.inChk = true; break; }
+      int8_t v = hexVal(c);
+      if (v &lt; 0) { r.bad = true; r.mode = 4; break; }
+      if (r.inChk) {
+        r.gotChk = (r.gotChk &lt;&lt; 4) | v;
+        r.chkDigits++;
+      } else if (r.hi &lt; 0) {
+        r.hi = v;
+      } else {
+        uint8_t b = (r.hi &lt;&lt; 4) | v;
+        r.hi = -1;
+        if (r.n &lt; sizeof(bmp)) bmp[r.n] = b;
+        r.n++;
+        r.chk ^= b;
+      }
+      break;
+    }
+    default: // 4: 忽略到行尾
+      break;
+  }
+}
+
+// 收到完整一行後處理，並回覆 OK / ERR 給送來資料的那個通訊埠
+void finishLine(Rx &amp;r) {
+  if (r.mode == 0) return; // 空行
+
+  if (r.isBmp) {
+    bool ok = !r.bad &amp;&amp; r.inChk &amp;&amp; r.chkDigits == 2 &amp;&amp; r.gotChk == r.chk
+              &amp;&amp; r.hi &lt; 0 &amp;&amp; (r.n % 2 == 0) &amp;&amp; r.n &lt;= sizeof(bmp);
+    if (ok) {
+      bmpCols = r.n / 2;
+      layoutReset();
+      r.port-&gt;print(F("OK:"));
+      r.port-&gt;println(bmpCols);
+    } else {
+      bmpCols = 0;
+      r.port-&gt;println(F("ERR")); // 資料掉字或過長，網頁會自動重送
+    }
+  } else if (r.mode == 1) {
+    r.cmd[r.len] = 0;
+    applySettings(r.cmd);
+    r.port-&gt;println(F("OK"));
+  } else if (r.bad) {
+    r.port-&gt;println(F("ERR"));
+  }
+}
+
+void applySettings(char *line) {
+  for (char *tok = strtok(line, "|"); tok; tok = strtok(NULL, "|")) {
+    if (tok[0] == 0 || tok[1] != ':') continue;
+    char *val = tok + 2;
+    switch (tok[0]) {
+      case 'S': {
+        int sp = constrain(atoi(val), 10, 100);
+        scrollInterval = 160 - sp * 135 / 100; // 與網頁預覽相同
+        break;
+      }
+      case 'D':
+        if (val[0] == 'L' || val[0] == 'R' || val[0] == 'S') direction = val[0];
+        break;
+      case 'B': {
+        int b = constrain(atoi(val), 0, 15);
+        matrix.setBrightness(map(b, 0, 15, 2, 60)); // 上限 60，避免 USB 供電過載
+        break;
+      }
+      case 'C': {
+        long rgb = strtol(val, NULL, 16);
+        textColor = matrix.Color((rgb &gt;&gt; 16) &amp; 0xFF, (rgb &gt;&gt; 8) &amp; 0xFF, rgb &amp; 0xFF);
+        break;
+      }
+    }
+  }
+  layoutReset();
+}
+
+// 依方向重設起始位置
+void layoutReset() {
+  if (direction == 'L')      x = MAT_W;
+  else if (direction == 'R') x = -(int)bmpCols;
+  else                       x = (MAT_W - (int)bmpCols) / 2;
+}
+
+void stepScroll() {
+  if (direction == 'L') {
+    if (--x &lt; -(int)bmpCols) x = MAT_W;
+  } else if (direction == 'R') {
+    if (++x &gt; MAT_W) x = -(int)bmpCols;
+  } else {
+    x = (MAT_W - (int)bmpCols) / 2;
+  }
+}
+
+void drawFrame() {
+  matrix.fillScreen(0);
+  for (uint8_t cx = 0; cx &lt; MAT_W; cx++) {
+    int sc = cx - x;
+    if (sc &lt; 0 || sc &gt;= (int)bmpCols) continue;
+    uint8_t top = bmp[sc * 2];
+    uint8_t bottom = bmp[sc * 2 + 1];
+    for (uint8_t row = 0; row &lt; 8; row++) {
+      if (top &amp; (1 &lt;&lt; row))    matrix.drawPixel(cx, row, textColor);
+      if (bottom &amp; (1 &lt;&lt; row)) matrix.drawPixel(cx, row + 8, textColor);
+    }
+  }
+  matrix.show();
+}</pre>
+                    </div>
+                </div>
+            </section>
+
+        </div>
+    </main>
+
+    <!-- 頁尾 -->
+    <footer class="border-t border-slate-800/80 py-4 text-center text-xs text-slate-500">
+        Arduino Nano 跑馬燈即時控制工具 • 藍芽 Web Bluetooth (HM-10 / AT-09 / ESP32) • USB 有線 Web Serial<br>
+        <span class="text-slate-600">版本 v6 (中文點陣 / BLE 自動偵測服務)</span>
+    </footer>
+
+    <script>
+        // 初始化 Lucide 圖示
+        // 圖示庫載入失敗 (離線或 CDN 被擋) 時，不要讓整支程式中斷
+        try { if (window.lucide) lucide.createIcons(); } catch (e) { console.warn('Lucide icons failed', e); }
+        // 圖示庫沒載入成功時改用 emoji，避免按鈕旁邊一片空白
+        (function () {
+            const fallback = {
+                'alert-triangle': '⚠️', 'arrow-left': '⬅️', 'arrow-right': '➡️', 'bluetooth': '🔵',
+                'code-2': '💻', 'copy': '📋', 'cpu': '🔧', 'download': '⬇️', 'info': 'ℹ️',
+                'monitor-play': '🖥️', 'pause': '⏸️', 'send': '📤', 'shield-alert': '🛡️',
+                'sliders': '🎚️', 'terminal': '⌨️', 'usb': '🔌'
+            };
+            document.querySelectorAll('i[data-lucide]').forEach(el => {
+                const e = fallback[el.dataset.lucide];
+                if (e) { el.textContent = e; el.style.fontStyle = 'normal'; el.style.width = 'auto'; el.style.height = 'auto'; }
+            });
+        })();
+
+        // ==========================================
+        // 1. 狀態變數與 DOM 元素
+        // ==========================================
+        let state = {
+            text: 'HELLO ARDUINO!',
+            speed: 50,
+            brightness: 8,
+            direction: 'L', // 'L': 向左, 'R': 向右, 'S': 靜止
+            color: '#FF3B30',
+            size: 16,      // 字型像素高度 (12 / 14 / 16)
+            threshold: 110 // 點陣二值化門檻 (越低筆劃越粗)
+        };
+
+        // 藍芽相關全域變數
+        let bluetoothDevice = null;
+        let bleCharacteristic = null;
+        let isSimulatedConnected = false;
+        // USB 有線 (Web Serial) 相關全域變數
+        let serialPort = null;
+        let serialWriter = null;
+        let serialReader = null;
+        let serialReadTask = null;
+        // 傳送狀態與 Arduino 回覆 (OK / ERR)
+        let deviceAck = false;
+        let deviceNack = false;
+        let sending = false;
+        let pendingSend = false;
+        let pendingManual = false;
+        let lastBitmapSent = null;   // 上次成功送出的點陣，只改速度/亮度時不用重傳
+        let bleAckSupported = false;
+        let bleNotifyChar = null;
+        let serialRxTotal = 0;   // USB 已收到 Arduino 回傳的 byte 數 (診斷用)
+        let serialRxHead = '';   // 最先收到的幾個 byte (診斷用)
+        let bleRxBuf = '';
+        const bleDecoder = new TextDecoder();
+        const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+        function hasActiveConnection() {
+            return isSimulatedConnected || !!bleCharacteristic || !!serialWriter;
+        }
+        // HM-10 / AT-09 常見的標準透傳 Service 與 Characteristic UUID
+        const BUILTIN_BLE_SERVICES = [
+            '0000ffe1-0000-1000-8000-00805f9b34fb', // Makeblock 藍芽模組 (FCC ID 2ACWW1300133B)：寫入 FFE3、通知 FFE2
+            '0000ffe4-0000-1000-8000-00805f9b34fb', // Makeblock 藍芽模組的第二個服務 (FFE5 讀取)
+            '0000ffe0-0000-1000-8000-00805f9b34fb', // HM-10 / AT-09 / CC41
+            '0000ffe5-0000-1000-8000-00805f9b34fb', // 部分 BT05 / JDY 類模組
+            '0000fff0-0000-1000-8000-00805f9b34fb', // 部分 BLE 序列模組
+            '0000ffb0-0000-1000-8000-00805f9b34fb', // 部分 BLE 序列模組
+            '0000ffc0-0000-1000-8000-00805f9b34fb', // 部分 BLE 序列模組
+            '0000fee9-0000-1000-8000-00805f9b34fb', // 部分國產 BLE 透傳模組
+            '0000dfb0-0000-1000-8000-00805f9b34fb', // DFRobot Bluno
+            '49535343-fe7d-4ae5-8fa9-9fafd205e455', // Microchip 透傳 (ISSC)
+            '6e400001-b5a3-f393-e0a9-e50e24dcca9e'  // Nordic UART (ESP32 等)
+        ];
+        // 使用者自訂的服務 UUID (例如從 nRF Connect 看到的)，存在瀏覽器裡，下次連線會一起嘗試
+        function normalizeUuid(s) {
+            s = (s || '').trim().toLowerCase().replace(/^0x/, '');
+            if (/^[0-9a-f]{4}$/.test(s)) return '0000' + s + '-0000-1000-8000-00805f9b34fb';
+            if (/^[0-9a-f]{8}$/.test(s)) return s + '-0000-1000-8000-00805f9b34fb';
+            if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s)) return s;
+            return null;
+        }
+        function getCustomBleServices() {
+            try { return JSON.parse(localStorage.getItem('customBleServices') || '[]').filter(normalizeUuid); }
+            catch (e) { return []; }
+        }
+        function saveCustomBleService(uuid) {
+            const list = getCustomBleServices().filter(u => u !== uuid);
+            list.unshift(uuid);
+            try { localStorage.setItem('customBleServices', JSON.stringify(list.slice(0, 5))); } catch (e) {}
+        }
+        function getBleServices() {
+            return [...new Set([...getCustomBleServices(), ...BUILTIN_BLE_SERVICES])];
+        }
+        const bleShortId = (u) => u.endsWith('-0000-1000-8000-00805f9b34fb') ? u.slice(4, 8).toUpperCase() : u;
+
+        // ==========================================
+        // 2. LED 點陣模擬器 (Canvas 渲染引擎)
+        // ==========================================
+        const canvas = document.getElementById('ledCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // 點陣規格：16 x 16。文字在網頁端轉成 16 列點陣，再傳給 Arduino
+        const ROWS = 16;
+        const COLS = 16;
+        let cols = COLS;
+        let scrollOffset = 0;
+        let lastFrameTime = 0;
+        let textPixelWidth = 0;
+        const MAX_COLS = 160;          // 需與 Arduino 程式的 MAX_COLS 相同
+        let litPixels = new Uint8Array(0); // [row * textPixelWidth + col]，1 = 亮
+        let bitmapCols = 0;
+        let bitmapBytes = new Uint8Array(0);
+        let bitmapPacket = '';
+        let fontToken = 0;
+
+        // 調整 Canvas 尺寸並重算點陣欄數
+        function resizeCanvas() {
+            const container = document.getElementById('canvasContainer');
+            const rect = container.getBoundingClientRect();
+            const dpr = window.devicePixelRatio || 1;
+            
+            canvas.width = rect.width * dpr;
+            canvas.height = rect.height * dpr;
+            ctx.scale(dpr, dpr);
+
+            // 實體板子固定為 16 x 16
+            cols = COLS;
+            updateTextBitmap();
+        }
+
+        function textFont() {
+            return `500 ${state.size}px "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Heiti TC", "Noto Sans CJK TC", sans-serif`;
+        }
+
+        // 把文字畫成 16 列的黑白點陣：預覽與實際傳給 Arduino 的資料完全相同
+        function renderTextBitmap() {
+            const text = state.text === '' ? ' ' : state.text;
+            const c = document.createElement('canvas');
+            const g = c.getContext('2d', { willReadFrequently: true });
+            g.font = textFont();
+            const fullW = Math.ceil(g.measureText(text).width) + 2;
+            const truncated = fullW > MAX_COLS;
+            const w = Math.max(1, Math.min(fullW, MAX_COLS));
+
+            c.width = w;
+            c.height = ROWS;
+            g.fillStyle = '#000000';
+            g.fillRect(0, 0, w, ROWS);
+            g.fillStyle = '#FFFFFF';
+            g.font = textFont();
+            g.textBaseline = 'alphabetic';
+            const px = state.size;
+            const baseline = Math.round((ROWS - px) / 2 + px * 0.86);
+            g.fillText(text, 1, baseline);
+
+            const data = g.getImageData(0, 0, w, ROWS).data;
+            litPixels = new Uint8Array(w * ROWS);
+            bitmapBytes = new Uint8Array(w * 2);
+            for (let col = 0; col < w; col++) {
+                let top = 0, bottom = 0;
+                for (let r = 0; r < ROWS; r++) {
+                    if (data[(r * w + col) * 4] > state.threshold) {
+                        litPixels[r * w + col] = 1;
+                        if (r < 8) top |= (1 << r); else bottom |= (1 << (r - 8));
+                    }
+                }
+                bitmapBytes[col * 2] = top;
+                bitmapBytes[col * 2 + 1] = bottom;
+            }
+            bitmapCols = w;
+            textPixelWidth = w;
+
+            // 組成傳輸封包：M:<十六進位資料>*<XOR 檢查碼>
+            let hex = '', chk = 0;
+            for (const b of bitmapBytes) {
+                hex += b.toString(16).padStart(2, '0').toUpperCase();
+                chk ^= b;
+            }
+            bitmapPacket = `M:${hex}*${chk.toString(16).padStart(2, '0').toUpperCase()}\n`;
+
+            const info = document.getElementById('bitmapInfo');
+            if (info) {
+                info.textContent = truncated
+                    ? `點陣寬度：${w} / ${MAX_COLS} 欄 — 文字太長，後面的字已被截掉`
+                    : `點陣寬度：${w} / ${MAX_COLS} 欄`;
+                info.className = truncated ? 'text-xs text-amber-400' : 'text-xs text-slate-500';
+            }
+
+            // 重設捲動起始位置
+            if (state.direction === 'L') {
+                scrollOffset = -cols;
+            } else if (state.direction === 'R') {
+                scrollOffset = textPixelWidth;
+            } else {
+                scrollOffset = Math.floor((textPixelWidth - cols) / 2);
+            }
+        }
+
+        function updateTextBitmap() {
+            renderTextBitmap();
+            // 網頁字型 (Noto Sans TC) 可能還沒載入，載入完成後重畫；內容有變才重傳
+            const token = ++fontToken;
+            if (document.fonts && document.fonts.load) {
+                document.fonts.load(textFont(), state.text || ' ').then(() => {
+                    if (token !== fontToken) return;
+                    const before = bitmapPacket;
+                    renderTextBitmap();
+                    if (bitmapPacket !== before) triggerAutoSend();
+                }).catch(() => {});
+            }
+        }
+
+        // 主動畫迴圈
+        function animateLed(timestamp) {
+            if (!lastFrameTime) lastFrameTime = timestamp;
+            const delta = timestamp - lastFrameTime;
+
+            // 依據速度計算捲動步進 (speed: 10~100)
+            const interval = 160 - (state.speed * 1.35);
+            if (delta >= interval) {
+                lastFrameTime = timestamp;
+                if (state.direction === 'L') {
+                    scrollOffset++;
+                    if (scrollOffset > textPixelWidth) {
+                        scrollOffset = -cols;
+                    }
+                } else if (state.direction === 'R') {
+                    scrollOffset--;
+                    if (scrollOffset < -cols) {
+                        scrollOffset = textPixelWidth;
+                    }
+                } else {
+                    // 靜止置中模式
+                    scrollOffset = Math.floor((textPixelWidth - cols) / 2);
+                }
+            }
+
+            drawLedMatrix();
+            requestAnimationFrame(animateLed);
+        }
+
+        // 繪製 LED 燈珠矩陣
+        function drawLedMatrix() {
+            const container = document.getElementById('canvasContainer');
+            const width = container.clientWidth;
+            const height = container.clientHeight;
+
+            ctx.fillStyle = '#07090e';
+            ctx.fillRect(0, 0, width, height);
+
+            const cellW = width / cols;
+            const cellH = height / ROWS;
+            const radius = Math.min(cellW, cellH) * 0.36;
+
+            const alphaFactor = 0.25 + (state.brightness / 15) * 0.75;
+
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < cols; c++) {
+                    const srcX = c + scrollOffset;
+                    let isLit = false;
+
+                    if (srcX >= 0 && srcX < textPixelWidth && litPixels[r * textPixelWidth + srcX]) {
+                        isLit = true;
+                    }
+
+                    const cx = c * cellW + cellW / 2;
+                    const cy = r * cellH + cellH / 2;
+
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+
+                    if (isLit) {
+                        ctx.save();
+                        ctx.globalAlpha = alphaFactor;
+                        ctx.fillStyle = state.color;
+                        ctx.shadowColor = state.color;
+                        ctx.shadowBlur = 10 * (state.brightness / 15);
+                        ctx.fill();
+                        
+                        // 燈珠中心高光點
+                        ctx.beginPath();
+                        ctx.arc(cx - radius * 0.25, cy - radius * 0.25, radius * 0.3, 0, Math.PI * 2);
+                        ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+                        ctx.fill();
+                        ctx.restore();
+                    } else {
+                        // 熄滅狀態的暗色燈珠
+                        ctx.fillStyle = '#151b28';
+                        ctx.fill();
+                    }
+                }
+            }
+        }
+
+        // ==========================================
+        // 3. UI 互動與即時更新邏輯
+        // ==========================================
+        const marqueeTextInput = document.getElementById('marqueeText');
+        const speedRange = document.getElementById('speedRange');
+        const brightnessRange = document.getElementById('brightnessRange');
+
+        let autoSendTimer = null;
+        function triggerAutoSend() {
+            updatePacketPreview();
+            if (!document.getElementById('autoSendCheck').checked) return;
+            clearTimeout(autoSendTimer);
+            // 防抖動 (Debounce) 250ms 避免滑動時塞爆藍芽緩衝區
+            autoSendTimer = setTimeout(() => {
+                if (hasActiveConnection()) {
+                    sendDataToArduino(false);
+                }
+            }, 250);
+        }
+
+        marqueeTextInput.addEventListener('input', (e) => {
+            state.text = e.target.value;
+            updateTextBitmap();
+            triggerAutoSend();
+        });
+
+        speedRange.addEventListener('input', (e) => {
+            state.speed = parseInt(e.target.value, 10);
+            document.getElementById('speedValue').textContent = state.speed;
+            triggerAutoSend();
+        });
+
+        brightnessRange.addEventListener('input', (e) => {
+            state.brightness = parseInt(e.target.value, 10);
+            document.getElementById('brightnessValue').textContent = state.brightness;
+            triggerAutoSend();
+        });
+
+        function setQuickText(txt) {
+            marqueeTextInput.value = txt;
+            state.text = txt;
+            updateTextBitmap();
+            triggerAutoSend();
+        }
+
+        function setDirection(dir) {
+            state.direction = dir;
+            document.querySelectorAll('.dir-btn').forEach(btn => {
+                btn.className = 'dir-btn py-2 px-2 rounded-xl border border-slate-700 bg-slate-800/60 text-slate-400 text-xs font-bold flex items-center justify-center gap-1 transition';
+            });
+            const activeBtn = document.getElementById('dir' + dir);
+            activeBtn.className = 'dir-btn py-2 px-2 rounded-xl border border-sky-500 bg-sky-500/20 text-sky-300 text-xs font-bold flex items-center justify-center gap-1 transition';
+            updateTextBitmap();
+            triggerAutoSend();
+        }
+
+        function setTextSize(n) {
+            state.size = n;
+            document.querySelectorAll('.size-btn').forEach(btn => {
+                btn.className = 'size-btn py-2 px-2 rounded-xl border border-slate-700 bg-slate-800/60 text-slate-400 text-xs font-bold transition';
+            });
+            document.getElementById('size' + n).className = 'size-btn py-2 px-2 rounded-xl border border-sky-500 bg-sky-500/20 text-sky-300 text-xs font-bold transition';
+            updateTextBitmap();
+            triggerAutoSend();
+        }
+
+        document.getElementById('thresholdRange').addEventListener('input', (e) => {
+            state.threshold = parseInt(e.target.value, 10);
+            document.getElementById('thresholdValue').textContent = state.threshold;
+            updateTextBitmap();
+            triggerAutoSend();
+        });
+
+        function setLedColor(hex) {
+            state.color = hex.toUpperCase();
+            document.getElementById('customColorPicker').value = state.color;
+            triggerAutoSend();
+        }
+
+        // 設定封包 (速度/方向/亮度/顏色)；文字點陣另外用 M: 封包傳送 (見 renderTextBitmap)
+        function buildPacketString() {
+            const colorHex = state.color.replace('#', '');
+            return `S:${state.speed}|D:${state.direction}|B:${state.brightness}|C:${colorHex}\n`;
+        }
+
+        function updatePacketPreview() {
+            const pkt = buildPacketString().trim();
+            document.getElementById('packetPreview').textContent = `封包: M:(${bitmapCols} 欄點陣) + ${pkt}`;
+        }
+
+        // ==========================================
+        // 4. Web Bluetooth 藍芽連線與傳輸
+        // ==========================================
+        // 偵測是否處於受限的 iframe 環境
+        function checkBluetoothPermissions() {
+            const isInIframe = window.self !== window.top;
+            let isDisallowedByPolicy = false;
+            try {
+                if (document.featurePolicy && typeof document.featurePolicy.allowsFeature === 'function') {
+                    isDisallowedByPolicy = !document.featurePolicy.allowsFeature('bluetooth');
+                } else if (document.permissionsPolicy && typeof document.permissionsPolicy.allowsFeature === 'function') {
+                    isDisallowedByPolicy = !document.permissionsPolicy.allowsFeature('bluetooth');
+                }
+            } catch (e) {
+                // 忽略不支援 permissionsPolicy 查詢的瀏覽器
+            }
+
+            // 只有在內嵌預覽視窗 (iframe) 時才顯示提示，避免本機開啟時誤報
+            if (isInIframe) {
+                document.getElementById('iframeWarningBanner').classList.remove('hidden');
+            }
+        }
+
+        // 切換模擬藍芽連線 (方便在預覽視窗測試介面與封包)
+        async function toggleSimulatedBluetooth() {
+            if (!isSimulatedConnected) {
+                await disconnectAll();
+            }
+            isSimulatedConnected = !isSimulatedConnected;
+            if (isSimulatedConnected) {
+                updateConnectionUI(true, '模擬 Arduino', 'sim');
+                appendLog('[模擬模式] 已建立虛擬藍芽連線，可測試即時封包發送。', 'success');
+                showToast('已進入模擬藍芽連線模式', 'success');
+                sendDataToArduino(false);
+            } else {
+                updateConnectionUI(false);
+                appendLog('[模擬模式] 已中斷虛擬藍芽連線。', 'info');
+            }
+        }
+
+        // 防止連按兩次「連接藍芽」造成兩個連線流程同時跑
+        let bleConnecting = false;
+        async function toggleBluetooth() {
+            if (bleConnecting) { appendLog('正在連線中，請稍候...', 'info'); return; }
+            bleConnecting = true;
+            try { await toggleBluetoothInner(); } finally { bleConnecting = false; }
+        }
+        async function toggleBluetoothInner() {
+            // 已連線 → 中斷
+            if (bleCharacteristic && bluetoothDevice && bluetoothDevice.gatt.connected) {
+                disconnectBle();
+                updateConnectionUI(false);
+                appendLog('已中斷藍芽連線。', 'info');
+                return;
+            }
+
+            // 切換前先關閉 模擬 / USB 連線
+            await disconnectAll();
+
+            if (!navigator.bluetooth) {
+                showToast('您的瀏覽器不支援 Web Bluetooth！請改用電腦版 Chrome、Edge 或 Android Chrome。', 'error');
+                return;
+            }
+
+            try {
+                appendLog('正在搜尋附近的 BLE 藍芽裝置...', 'info');
+                
+                // 列出所有 BLE 裝置供選擇 (已授權的服務: HM-10 / Makeblock / Nordic UART)
+                bluetoothDevice = await navigator.bluetooth.requestDevice({
+                    acceptAllDevices: true,
+                    optionalServices: getBleServices()
+                });
+
+                bluetoothDevice.addEventListener('gattserverdisconnected', onDisconnected);
+
+                appendLog(`正在連線至 ${bluetoothDevice.name || '未知裝置'}...`, 'info');
+                let server = await bluetoothDevice.gatt.connect();
+
+                // 依序找可用的序列傳輸服務，再依特徵的屬性挑出「寫入」與「通知」特徵
+                const canWrite = (c) => c.properties.write || c.properties.writeWithoutResponse;
+                const canNotify = (c) => c.properties.notify || c.properties.indicate;
+                // Makeblock 模組: 服務 FFE1 → 寫入 FFE3、通知 FFE2；有指定的特徵就優先使用
+                const PREFERRED_WRITE = ['0000ffe3-0000-1000-8000-00805f9b34fb', '0000ffe1-0000-1000-8000-00805f9b34fb'];
+                const PREFERRED_NOTIFY = ['0000ffe2-0000-1000-8000-00805f9b34fb', '0000ffe1-0000-1000-8000-00805f9b34fb'];
+                const pick = (list, prefer, test) =>
+                    prefer.map(u => list.find(c => c.uuid === u && test(c))).find(Boolean) || list.find(test) || null;
+
+                // 收集所有服務的所有特徵：Makeblock 模組的「寫入」和「通知」可能在不同服務裡
+                let allChars = [];
+                const found = [];
+                const FFE1 = '0000ffe1-0000-1000-8000-00805f9b34fb';
+                const FFE3 = '0000ffe3-0000-1000-8000-00805f9b34fb';
+                // Windows 剛連上時，服務清單偶爾還沒準備好：最多試 3 輪，每輪間隔 0.6 秒
+                for (let round = 0; round < 3; round++) {
+                    if (round > 0) {
+                        appendLog(`第 ${round + 1} 次嘗試讀取藍芽服務...`, 'info');
+                        await sleep(600);
+                        if (!bluetoothDevice.gatt.connected) server = await bluetoothDevice.gatt.connect();
+                    }
+                    let services = [];
+                    try { services = await server.getPrimaryServices(); } catch (e) { services = []; }
+                    if (services.length === 0) {
+                        for (const uuid of getBleServices()) {
+                            try { services.push(await server.getPrimaryService(uuid)); } catch (e) {}
+                        }
+                    }
+                    for (const svc of services) {
+                        try {
+                            const list = await svc.getCharacteristics();
+                            // Makeblock 的 FFE3 有時不會出現在清單裡，直接點名要一次
+                            if (svc.uuid === FFE1 && !list.some(c => c.uuid === FFE3)) {
+                                try { list.push(await svc.getCharacteristic(FFE3)); } catch (e) {}
+                            }
+                            const desc = `${bleShortId(svc.uuid)} [${list.map(c => bleShortId(c.uuid) + (canWrite(c) ? '寫' : '') + (canNotify(c) ? '通知' : '')).join(', ') || '無特徵'}]`;
+                            if (!found.includes(desc)) { found.push(desc); appendLog(`找到服務 ${desc}`, 'info'); }
+                            for (const c of list) if (!allChars.some(x => x.uuid === c.uuid && x.service.uuid === c.service.uuid)) allChars.push(c);
+                        } catch (e) {
+                            appendLog(`服務 ${bleShortId(svc.uuid)} 讀取特徵失敗: ${e.message}`, 'error');
+                        }
+                    }
+                    if (allChars.some(canWrite) && (allChars.some(c => c.uuid === FFE3) || round === 2)) break;
+                }
+                if (!allChars.some(canWrite)) {
+                    const seen = found.length ? `網頁看得到的服務: ${found.join('；')}，但都沒有可寫入的特徵。` : '網頁看不到任何已知的序列傳輸服務。';
+                    appendLog(seen, 'error');
+                    appendLog('請檢查：① 選到的是不是藍芽模組本身 (不是手機、耳機)；② 模組沒有同時被手機 / mBlock 連著；③ 模組有通電 (燈在閃)。也可以用手機 App「nRF Connect」連模組，看它的服務 UUID，再按「連接藍芽」時輸入。', 'info');
+                    const input = window.prompt(
+                        '找不到可用的藍芽序列服務。\n\n' +
+                        '如果你用 nRF Connect 看到模組的服務 UUID (例如 FFE1 或一長串 xxxxxxxx-xxxx-...)，請輸入在這裡，下次連線會使用它。\n' +
+                        '不知道就按取消。', '');
+                    const custom = normalizeUuid(input);
+                    if (custom) {
+                        saveCustomBleService(custom);
+                        throw new Error(`已記住服務 ${bleShortId(custom)}，請再按一次「連接藍芽」並重新選擇裝置。`);
+                    }
+                    throw new Error('這個裝置沒有可用的序列傳輸服務。請確認選到的是藍芽模組，且沒有被其他裝置連著，然後再試一次。');
+                }
+                bleCharacteristic = pick(allChars, PREFERRED_WRITE, canWrite);
+                const notifyChar = pick(allChars, PREFERRED_NOTIFY, canNotify);
+                appendLog(`寫入特徵 ${bleShortId(bleCharacteristic.service.uuid)}/${bleShortId(bleCharacteristic.uuid)}，通知特徵 ${notifyChar ? bleShortId(notifyChar.service.uuid) + '/' + bleShortId(notifyChar.uuid) : '無'}`, 'info');
+                if (bluetoothDevice.name && bluetoothDevice.name.toLowerCase().includes('makeblock') && bleCharacteristic.uuid !== FFE3) {
+                    appendLog('注意：沒看到 Makeblock 的 FFE3 寫入特徵，改用 ' + bleShortId(bleCharacteristic.uuid) + '。如果燈還是不亮，請到 Windows「設定 → 藍牙與裝置」把 Makeblock 移除 (取消配對) 後重新連線。', 'error');
+                }
+
+                // 訂閱 Arduino 的回覆 ("OK" / "ERR")：用來確認資料有收到，掉字時自動重送
+                bleAckSupported = false;
+                try {
+                    if (notifyChar) {
+                        await notifyChar.startNotifications();
+                        notifyChar.addEventListener('characteristicvaluechanged', onBleNotify);
+                        bleNotifyChar = notifyChar;
+                        bleAckSupported = true;
+                    }
+                } catch (e) {
+                    appendLog('此藍芽模組不支援回傳通知，無法確認 Arduino 是否收到 (仍可傳送)。', 'info');
+                }
+
+                updateConnectionUI(true, bluetoothDevice.name || 'BLE 跑馬燈', 'ble');
+                appendLog(`成功連線！已準備好即時傳輸資料。`, 'success');
+                showToast(`已連線至 ${bluetoothDevice.name || '藍芽模組'}`, 'success');
+
+                // 連線後立即同步一次當前設定
+                sendDataToArduino(false);
+
+            } catch (error) {
+                if (error.name === 'SecurityError' || (error.message && error.message.includes('permissions policy'))) {
+                    document.getElementById('iframeWarningBanner').classList.remove('hidden');
+                    appendLog('[權限受限] 預覽視窗 (iframe) 禁止存取實體藍芽，請下載 HTML 檔案本機開啟，或使用「模擬連線」。', 'error');
+                    showToast('預覽視窗被瀏覽器限制藍芽權限！請點擊上方「下載單一網頁檔」本機開啟。', 'error');
+                } else if (error.name === 'NotFoundError' && /cancel/i.test(error.message || '')) {
+                    appendLog('已取消選擇藍芽裝置。', 'info');
+                } else {
+                    appendLog(`連線失敗 (${error.name}): ${error.message}`, 'error');
+                    showToast(`藍芽連線失敗: ${error.message}`, 'error');
+                }
+                // 失敗時清掉半連線狀態，下次才能重新連線
+                disconnectBle();
+                if (!hasActiveConnection()) updateConnectionUI(false);
+            }
+        }
+
+        function onBleNotify(event) {
+            bleRxBuf += bleDecoder.decode(event.target.value, { stream: true });
+            let idx;
+            while ((idx = bleRxBuf.indexOf('\n')) >= 0) {
+                const line = bleRxBuf.slice(0, idx).trim();
+                bleRxBuf = bleRxBuf.slice(idx + 1);
+                if (line) handleDeviceLine(line, 'BLE');
+            }
+        }
+
+        // Arduino 回覆: "OK" / "OK:<欄數>" 表示收到，"ERR" 表示資料不完整
+        function handleDeviceLine(line, tag) {
+            if (line.startsWith('OK')) deviceAck = true;
+            else if (line.startsWith('ERR')) deviceNack = true;
+            appendLog(`[${tag} RX] ${line}`, line.startsWith('ERR') ? 'error' : 'info');
+        }
+
+        function disconnectBle() {
+            if (bleNotifyChar) {
+                try { bleNotifyChar.removeEventListener('characteristicvaluechanged', onBleNotify); } catch (e) {}
+                bleNotifyChar = null;
+            }
+            bleAckSupported = false;
+            bleRxBuf = '';
+            if (bluetoothDevice) {
+                bluetoothDevice.removeEventListener('gattserverdisconnected', onDisconnected);
+                if (bluetoothDevice.gatt.connected) bluetoothDevice.gatt.disconnect();
+            }
+            bleCharacteristic = null;
+        }
+
+        // 關閉所有連線 (模擬 / 藍芽 / USB)，確保一次只有一種連線
+        async function disconnectAll() {
+            isSimulatedConnected = false;
+            disconnectBle();
+            await disconnectSerial();
+            updateConnectionUI(false);
+        }
+
+        // ==========================================
+        // 4-2. Web Serial USB 有線連線與傳輸
+        // ==========================================
+        async function toggleSerial() {
+            // 已連線 → 中斷
+            if (serialPort) {
+                await disconnectSerial();
+                updateConnectionUI(false);
+                appendLog('已中斷 USB 連線。', 'info');
+                return;
+            }
+
+            if (!('serial' in navigator)) {
+                appendLog('[不支援] 此瀏覽器沒有 Web Serial API，無法使用 USB 接線。', 'error');
+                showToast('您的瀏覽器不支援 Web Serial！請改用電腦版 Chrome 或 Edge。', 'error');
+                return;
+            }
+
+            try {
+                const baud = parseInt(document.getElementById('baudSelect').value, 10);
+                appendLog('請在跳出的視窗中選擇 Arduino 的序列埠 (COM / ttyUSB / ttyACM)...', 'info');
+                const port = await navigator.serial.requestPort();
+
+                await disconnectAll();
+                await port.open({ baudRate: baud });
+                serialPort = port;
+                serialRxTotal = 0;
+                serialRxHead = '';
+                serialWriter = port.writable.getWriter();
+                serialReadTask = serialReadLoop(port);
+
+                updateConnectionUI(true, `USB Serial @ ${baud}`, 'serial');
+                appendLog(`USB 序列埠已開啟 (${baud} bps)。Nano 開啟序列埠時會自動重啟，等待 2 秒後同步設定...`, 'success');
+                showToast('USB 已連線，等待 Arduino 重啟中…', 'success');
+
+                // 多數 Nano / Uno 開啟序列埠會觸發 DTR 重置，需等開機完成才收得到資料
+                await sleep(2000);
+                if (serialPort === port) sendDataToArduino(false);
+
+            } catch (error) {
+                await disconnectSerial();
+                if (!hasActiveConnection()) updateConnectionUI(false);
+                if (error.name === 'NotFoundError') {
+                    appendLog('已取消選擇序列埠。', 'info');
+                } else if (error.name === 'SecurityError' || (error.message && error.message.includes('permissions policy'))) {
+                    document.getElementById('iframeWarningBanner').classList.remove('hidden');
+                    appendLog('[權限受限] 預覽視窗 (iframe) 禁止存取序列埠，請下載 HTML 檔案本機開啟。', 'error');
+                    showToast('預覽視窗被瀏覽器限制 USB 權限！請下載 HTML 後本機開啟。', 'error');
+                } else {
+                    appendLog(`USB 連線失敗: ${error.message}`, 'error');
+                    showToast(`USB 連線失敗 (序列埠可能被 Arduino IDE 或序列監控視窗佔用): ${error.message}`, 'error');
+                }
+            }
+        }
+
+        // 讀取 Arduino 回傳的文字 (例如 "OK: HELLO")，顯示在通訊紀錄
+        async function serialReadLoop(port) {
+            const decoder = new TextDecoder();
+            let buffer = '';
+            serialReader = port.readable.getReader();
+            try {
+                while (true) {
+                    const { value, done } = await serialReader.read();
+                    if (done) break;
+                    if (serialRxTotal === 0) serialRxHead = Array.from(value.slice(0, 12)).map(b => b.toString(16).padStart(2, '0')).join(' ');
+                    serialRxTotal += value.length;
+                    buffer += decoder.decode(value, { stream: true });
+                    let idx;
+                    while ((idx = buffer.indexOf('\n')) >= 0) {
+                        const line = buffer.slice(0, idx).trim();
+                        buffer = buffer.slice(idx + 1);
+                        if (line) handleDeviceLine(line, 'USB');
+                    }
+                }
+            } catch (e) {
+                // 拔除 USB 時會進到這裡，由 disconnect 事件處理 UI
+            } finally {
+                serialReader.releaseLock();
+                serialReader = null;
+            }
+        }
+
+        async function disconnectSerial() {
+            const port = serialPort;
+            if (!port) return;
+            serialPort = null;
+            try { if (serialReader) await serialReader.cancel(); } catch (e) {}
+            try { if (serialReadTask) await serialReadTask; } catch (e) {}
+            try { if (serialWriter) serialWriter.releaseLock(); } catch (e) {}
+            serialWriter = null;
+            serialReadTask = null;
+            try { await port.close(); } catch (e) {}
+        }
+
+        function registerSerialEvents() {
+            if (!('serial' in navigator)) return;
+            navigator.serial.addEventListener('disconnect', async (e) => {
+                if (e.target === serialPort) {
+                    await disconnectSerial();
+                    updateConnectionUI(false);
+                    appendLog('USB 連線已中斷 (線被拔除？)。', 'error');
+                    showToast('USB 已斷開連線', 'error');
+                }
+            });
+        }
+
+        function onDisconnected() {
+            bleCharacteristic = null;
+            bleAckSupported = false;
+            bleNotifyChar = null;
+            isSimulatedConnected = false;
+            updateConnectionUI(false);
+            appendLog('藍芽連線已中斷。', 'error');
+            showToast('藍芽已斷開連線', 'error');
+        }
+
+        function updateConnectionUI(isConnected, deviceName = '', mode = 'ble') {
+            lastBitmapSent = null; // 連線狀態改變，下次要重傳完整點陣
+            const dot = document.getElementById('statusDot');
+            const text = document.getElementById('statusText');
+            const btn = document.getElementById('connectBtn');
+            const btnText = document.getElementById('connectBtnText');
+            const simBtn = document.getElementById('simBtn');
+            const simBtnText = document.getElementById('simBtnText');
+            const usbBtn = document.getElementById('usbBtn');
+            const usbBtnText = document.getElementById('usbBtnText');
+
+            // 先全部重設為「未連線」樣式
+            dot.className = 'w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse';
+            text.textContent = '尚未連線';
+            text.className = 'text-slate-300';
+            btn.className = 'flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 active:scale-95 text-slate-950 font-bold text-sm transition shadow-lg shadow-sky-500/20';
+            btnText.textContent = '連接藍芽';
+            simBtn.className = 'flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-medium text-xs sm:text-sm transition';
+            simBtnText.textContent = '模擬連線';
+            usbBtn.className = 'flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-medium text-xs sm:text-sm transition';
+            usbBtnText.textContent = 'USB 接線';
+
+            if (!isConnected) return;
+
+            text.textContent = `已連線: ${deviceName}`;
+
+            if (mode === 'sim') {
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24]';
+                text.className = 'text-amber-300 font-semibold';
+                simBtn.className = 'flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-300 font-bold text-xs sm:text-sm transition';
+                simBtnText.textContent = '結束模擬';
+            } else if (mode === 'serial') {
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]';
+                text.className = 'text-emerald-300 font-semibold';
+                usbBtn.className = 'flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/50 text-rose-300 font-bold text-xs sm:text-sm transition';
+                usbBtnText.textContent = '中斷 USB';
+            } else {
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]';
+                text.className = 'text-emerald-300 font-semibold';
+                btn.className = 'flex items-center gap-2 px-4 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/50 text-rose-300 font-bold text-sm transition';
+                btnText.textContent = '中斷連線';
+            }
+        }
+
+        // ==========================================
+        // 傳送：先送點陣 (M:)，再送設定；每包都等 Arduino 回 OK，沒收到就重送 (最多 3 次)
+        // (WS2812B 刷新時 Arduino 會暫時關閉中斷，偶爾會掉字)
+        // ==========================================
+        function activeTransportName() {
+            return serialWriter ? 'USB' : 'BLE';
+        }
+
+        async function writeRaw(bytes) {
+            if (serialWriter) {
+                await serialWriter.write(bytes);
+                return;
+            }
+            // BLE 單次最多 20 bytes；HM-10 後面的序列埠只有 9600 bps，要留時間給它消化
+            for (let i = 0; i < bytes.length; i += 20) {
+                await bleCharacteristic.writeValue(bytes.slice(i, i + 20));
+                await sleep(25);
+            }
+        }
+
+        async function sendPacketWithAck(pkt, label) {
+            const bytes = new TextEncoder().encode(pkt);
+            const tag = activeTransportName();
+            const canAck = !!serialWriter || bleAckSupported;
+            for (let attempt = 0; attempt < 3; attempt++) {
+                deviceAck = false;
+                deviceNack = false;
+                await writeRaw(bytes);
+                appendLog(`[${tag} TX${attempt ? ' 重送' : ''}] ${label} (${bytes.length} bytes)`, 'success');
+                if (!canAck) return true;
+                const t0 = Date.now();
+                const waitMs = 600 + bytes.length * 1.2;
+                while (!deviceAck && !deviceNack && Date.now() - t0 < waitMs) await sleep(30);
+                if (deviceAck) return true;
+                if (pendingSend || !hasActiveConnection()) return 'stale'; // 已有更新的內容或已斷線
+            }
+            return false;
+        }
+
+        // 同時間只送一份；傳送中又有新的修改就合併成一次，送完再送最新的
+        async function sendDataToArduino(manualClick = false) {
+            if (sending) {
+                pendingSend = true;
+                pendingManual = pendingManual || manualClick;
+                return;
+            }
+            sending = true;
+            try {
+                await doSend(manualClick);
+            } finally {
+                sending = false;
+            }
+            if (pendingSend) {
+                const m = pendingManual;
+                pendingSend = false;
+                pendingManual = false;
+                sendDataToArduino(m);
+            }
+        }
+
+        async function doSend(manualClick) {
+            const settings = buildPacketString();
+            const bitmapPkt = bitmapPacket;
+
+            if (isSimulatedConnected) {
+                appendLog(`[模擬 TX 已傳送] 點陣 ${bitmapCols} 欄 + ${settings.trim()}`, 'success');
+                if (manualClick) {
+                    showToast('模擬傳送成功！(下載 HTML 本機開啟即可控制實體 Arduino)', 'success');
+                }
+                return;
+            }
+
+            if (!serialWriter && !bleCharacteristic) {
+                if (manualClick) {
+                    showToast('請先連線：「連接藍芽」、「USB 接線」或「模擬連線」！', 'error');
+                    appendLog('[傳送失敗 - 未連線]', 'error');
+                }
+                return;
+            }
+
+            const fail = () => {
+                let hint;
+                if (serialWriter) {
+                    hint = serialRxTotal === 0
+                        ? 'Arduino 完全沒有回傳任何資料。請確認：① 已把新版程式上傳到 Nano ② 序列埠選對 (COM 編號) ③ 網頁鮑率與程式的 Serial.begin() 相同。'
+                        : `Arduino 有回傳資料但看不懂 (開頭 16 進位: ${serialRxHead})，多半是鮑率不一致，或 Arduino 上跑的還是舊程式。`;
+                } else {
+                    hint = '資料已送到藍芽模組，但 Arduino 沒回應。請確認：① 先用 USB 接線測試燈會不會亮；② 模組 TX → Nano D0、RX → D1 (不行就對調)，RST / NC / DTR 不接；③ 模組和 Nano 共地 (GND 相接)。';
+                }
+                appendLog(`沒收到 Arduino 的 OK 回應。${hint}`, 'error');
+                showToast('Arduino 沒有回應，請看通訊紀錄裡的提示', 'error');
+            };
+
+            try {
+                if (manualClick || bitmapPkt !== lastBitmapSent) {
+                    const r = await sendPacketWithAck(bitmapPkt, `點陣 ${bitmapCols} 欄`);
+                    if (r === 'stale') return;
+                    if (!r) { fail(); return; }
+                    lastBitmapSent = bitmapPkt;
+                }
+                const r2 = await sendPacketWithAck(settings, `設定 ${settings.trim()}`);
+                if (r2 === 'stale') return;
+                if (!r2) { fail(); return; }
+                if (manualClick) {
+                    showToast(`跑馬燈已傳送至 Arduino (${activeTransportName()})！`, 'success');
+                }
+            } catch (error) {
+                appendLog(`[傳送錯誤] ${error.message}`, 'error');
+                showToast(`傳送失敗: ${error.message}`, 'error');
+            }
+        }
+
+        // ==========================================
+        // 5. 輔助工具函式 (通知框、Log、複製程式碼)
+        // ==========================================
+        let toastTimeout;
+        function showToast(msg, type = 'info') {
+            const box = document.getElementById('toastBox');
+            const msgEl = document.getElementById('toastMessage');
+            const iconEl = document.getElementById('toastIcon');
+
+            msgEl.textContent = msg;
+            box.classList.remove('hidden', 'border-slate-600', 'border-emerald-500', 'border-rose-500');
+
+            if (type === 'success') {
+                box.classList.add('border-emerald-500');
+                iconEl.className = 'w-5 h-5 text-emerald-400 shrink-0';
+            } else if (type === 'error') {
+                box.classList.add('border-rose-500');
+                iconEl.className = 'w-5 h-5 text-rose-400 shrink-0';
+            } else {
+                box.classList.add('border-slate-600');
+                iconEl.className = 'w-5 h-5 text-sky-400 shrink-0';
+            }
+
+            clearTimeout(toastTimeout);
+            toastTimeout = setTimeout(() => {
+                box.classList.add('hidden');
+            }, 3500);
+        }
+
+        function appendLog(text, type = 'info') {
+            const logBox = document.getElementById('serialLog');
+            const line = document.createElement('div');
+            const time = new Date().toLocaleTimeString('zh-TW', { hour12: false });
+            
+            if (type === 'success') line.className = 'text-emerald-400';
+            else if (type === 'error') line.className = 'text-rose-400';
+            else line.className = 'text-slate-300';
+
+            line.textContent = `[${time}] ${text}`;
+            logBox.appendChild(line);
+            logBox.scrollTop = logBox.scrollHeight;
+        }
+
+        function clearLog() {
+            document.getElementById('serialLog').innerHTML = '';
+        }
+
+        function copyArduinoCode() {
+            const codeText = document.getElementById('arduinoCodeBlock').textContent;
+            const textarea = document.createElement('textarea');
+            textarea.value = codeText;
+            document.body.appendChild(textarea);
+            textarea.select();
+            document.execCommand('copy');
+            document.body.removeChild(textarea);
+            showToast('已複製 Arduino 程式碼到剪貼簿！', 'success');
+        }
+
+        // 下載完整的獨立 HTML 檔案以便本機直接開啟使用 Web Bluetooth
+        function downloadStandaloneHtml() {
+            const htmlContent = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+            const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'arduino_marquee_controller.html';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            showToast('已下載 arduino_marquee_controller.html，請用 Chrome 直接開啟！', 'success');
+        }
+
+        // 初始化啟動
+        window.addEventListener('resize', resizeCanvas);
+        window.onload = function() {
+            checkBluetoothPermissions();
+            registerSerialEvents();
+            if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => updateTextBitmap());
+            resizeCanvas();
+            updatePacketPreview();
+            requestAnimationFrame(animateLed);
+        };
+    </script>
+</body>
+</html>
